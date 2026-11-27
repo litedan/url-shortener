@@ -1,6 +1,13 @@
 .venv
 venv
 __pycache__
+*.py[cod]
 .pytest_cache
+.coverage
 .git
+.github
 .gitignore
+.env
+deploy
+services/url-service/tests
+*.md

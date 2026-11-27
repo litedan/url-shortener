@@ -30,7 +30,22 @@ postgres:
   storage:
     size: 1Gi
 
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "256Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"
+
   database:
     name: urlshortener
     user: urluser
     password: urlpassword
+
+monitoring:
+  serviceMonitor:
+    enabled: true
+    interval: 15s
+    labels:
+      release: monitoring

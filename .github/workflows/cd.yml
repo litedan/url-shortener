@@ -5,12 +5,18 @@ on:
     branches:
       - main
 
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: self-hosted
 
     env:
       IMAGE_TAG: ${{ github.sha }}
+      RELEASE: url-shortener
+      NAMESPACE: url-shortener
 
     steps:
       - name: Checkout
@@ -37,40 +43,62 @@ jobs:
 
       - name: Helm upgrade
         run: |
-          helm upgrade --install url-shortener ./deploy/helm \
-            -n url-shortener \
+          helm upgrade --install ${RELEASE} ./deploy/helm \
+            -n ${NAMESPACE} \
             --create-namespace \
-            --set urlService.image.tag=${IMAGE_TAG}
+            --set urlService.image.tag=${IMAGE_TAG} \
+            --atomic \
+            --wait \
+            --timeout 5m
 
       - name: Wait for deployment
         run: |
           kubectl rollout status \
-            deployment/url-shortener-url-service \
-            -n url-shortener \
+            deployment/${RELEASE}-url-service \
+            -n ${NAMESPACE} \
             --timeout=120s
 
       - name: Check pods
         run: |
-          kubectl get pods -n url-shortener
+          kubectl get pods -n ${NAMESPACE}
 
       - name: Check deployed image
         run: |
-          kubectl get deployment url-shortener-url-service \
-            -n url-shortener \
+          kubectl get deployment ${RELEASE}-url-service \
+            -n ${NAMESPACE} \
             -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
 
-      - name: Health check
+      - name: Smoke test
         run: |
           kubectl port-forward \
-            -n url-shortener \
-            svc/url-shortener-url-service \
+            -n ${NAMESPACE} \
+            svc/${RELEASE}-url-service \
             5001:5000 > /tmp/url-shortener-port-forward.log 2>&1 &
 
           PF_PID=$!
 
           trap "kill $PF_PID" EXIT
 
-          sleep 5
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://localhost:5001/livez > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
 
-          curl --fail \
-            http://localhost:5001/health
+          curl --fail http://localhost:5001/readyz
+
+          CODE=$(curl --silent --fail \
+            -X POST http://localhost:5001/shorten \
+            -H 'Content-Type: application/json' \
+            -d '{"url":"https://example.com"}' \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["code"])')
+
+          test -n "$CODE"
+
+          STATUS=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            "http://localhost:5001/${CODE}")
+
+          test "$STATUS" = "302"
+
+          echo "Smoke test passed for code ${CODE}"

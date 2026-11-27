@@ -3,10 +3,13 @@ kind: Service
 metadata:
   name: {{ .Release.Name }}-url-service
   namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ .Release.Name }}-url-service
 spec:
   selector:
     app: {{ .Release.Name }}-url-service
   ports:
-    - port: {{ .Values.urlService.service.port }}
+    - name: http
+      port: {{ .Values.urlService.service.port }}
       targetPort: {{ .Values.urlService.service.targetPort }}
   type: {{ .Values.urlService.service.type }}

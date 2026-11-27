@@ -3,8 +3,16 @@ kind: Deployment
 metadata:
   name: {{ .Release.Name }}-url-service
   namespace: {{ .Release.Namespace }}
+  labels:
+    app: {{ .Release.Name }}-url-service
 spec:
   replicas: {{ .Values.urlService.replicaCount }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app: {{ .Release.Name }}-url-service
@@ -13,12 +21,19 @@ spec:
       labels:
         app: {{ .Release.Name }}-url-service
     spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
       containers:
         - name: url-service
           image: "{{ .Values.urlService.image.repository }}:{{ .Values.urlService.image.tag }}"
           imagePullPolicy: {{ .Values.urlService.image.pullPolicy }}
           ports:
-            - containerPort: 5000
+            - name: http
+              containerPort: 5000
 
           envFrom:
             - configMapRef:
@@ -26,19 +41,53 @@ spec:
             - secretRef:
                 name: {{ .Release.Name }}-url-service-secret
 
+          env:
+            - name: PROMETHEUS_MULTIPROC_DIR
+              value: /tmp/prometheus
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+          startupProbe:
+            httpGet:
+              path: /livez
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+
           readinessProbe:
             httpGet:
-              path: /health
-              port: 5000
+              path: /readyz
+              port: http
             initialDelaySeconds: 5
             periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
 
           livenessProbe:
             httpGet:
-              path: /health
-              port: 5000
+              path: /livez
+              port: http
             initialDelaySeconds: 10
             periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
 
           resources:
 {{ toYaml .Values.urlService.resources | nindent 12 }}
+
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+
+      volumes:
+        - name: tmp
+          emptyDir: {}

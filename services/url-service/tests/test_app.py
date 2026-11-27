@@ -15,6 +15,33 @@ def test_health():
     assert response.json["status"] == "ok"
 
 
+def test_livez():
+    client = app.test_client()
+
+    response = client.get("/livez")
+
+    assert response.status_code == 200
+    assert response.json["status"] == "ok"
+
+
+def test_readyz():
+    client = app.test_client()
+
+    response = client.get("/readyz")
+
+    assert response.status_code == 200
+    assert response.json["database"] == "ok"
+
+
+def test_metrics():
+    client = app.test_client()
+
+    response = client.get("/metrics")
+
+    assert response.status_code == 200
+    assert b"url_shortener_created_total" in response.data
+
+
 def test_shorten_url():
     client = app.test_client()
 
@@ -56,6 +83,30 @@ def test_missing_url():
     response = client.post(
         "/shorten",
         json={}
+    )
+
+    assert response.status_code == 400
+
+
+def test_invalid_url():
+    client = app.test_client()
+
+    response = client.post(
+        "/shorten",
+        json={"url": "not-a-url"}
+    )
+
+    assert response.status_code == 400
+    assert "http" in response.json["error"]
+
+
+def test_invalid_json():
+    client = app.test_client()
+
+    response = client.post(
+        "/shorten",
+        data="{not json",
+        content_type="application/json"
     )
 
     assert response.status_code == 400

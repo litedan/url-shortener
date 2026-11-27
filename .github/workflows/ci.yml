@@ -42,23 +42,6 @@ jobs:
           pip install -r requirements.txt
           pip install pytest
 
-      - name: Initialize database
-        env:
-          PGPASSWORD: urlpassword
-        run: |
-          psql \
-            -h localhost \
-            -p 5432 \
-            -U urluser \
-            -d urlshortener \
-            -c "
-            CREATE TABLE IF NOT EXISTS urls (
-              id SERIAL PRIMARY KEY,
-              code VARCHAR(20) UNIQUE NOT NULL,
-              original_url TEXT NOT NULL
-            );
-            "
-
       - name: Run tests
         env:
           DATABASE_HOST: localhost
@@ -67,7 +50,7 @@ jobs:
           DATABASE_USER: urluser
           DATABASE_PASSWORD: urlpassword
         run: |
-          pytest
+          pytest -q
 
   docker:
     runs-on: ubuntu-latest
@@ -102,3 +85,22 @@ jobs:
       - name: Helm lint
         run: |
           helm lint ./deploy/helm
+
+      - name: Helm template
+        run: |
+          helm template url-shortener ./deploy/helm \
+            --namespace url-shortener \
+            > /tmp/rendered.yaml
+
+      - name: Show rendered resources
+        run: |
+          grep -E '^kind:' /tmp/rendered.yaml
+
+      - name: Helm template with ServiceMonitor CRD
+        run: |
+          helm template url-shortener ./deploy/helm \
+            --namespace url-shortener \
+            --api-versions monitoring.coreos.com/v1 \
+            > /tmp/rendered-monitoring.yaml
+
+          grep -q 'kind: ServiceMonitor' /tmp/rendered-monitoring.yaml
