@@ -8,4 +8,4 @@
 # rewrites the first `tag:` line it finds.
 urlService:
   image:
-    tag: 80a26142bea6f958f822c11790f0cab671617b65
+    tag: f4ab940991baad9f588b1be0f4106675f5c45a79
