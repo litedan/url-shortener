@@ -3,6 +3,10 @@ kind: PersistentVolumeClaim
 metadata:
   name: {{ .Release.Name }}-postgres-pvc
   namespace: {{ .Release.Namespace }}
+  annotations:
+    # Never delete the database volume on `helm uninstall` or ArgoCD prune.
+    helm.sh/resource-policy: keep
+    argocd.argoproj.io/sync-options: Prune=false
 spec:
   accessModes:
     - ReadWriteOnce

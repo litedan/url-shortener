@@ -104,3 +104,32 @@ jobs:
             > /tmp/rendered-monitoring.yaml
 
           grep -q 'kind: ServiceMonitor' /tmp/rendered-monitoring.yaml
+
+      - name: Helm template with GitOps values
+        run: |
+          helm template url-shortener ./deploy/helm \
+            --namespace url-shortener \
+            --values ./deploy/helm/values-gitops.yaml \
+            > /tmp/rendered-gitops.yaml
+
+          grep -q 'image: "url-service:' /tmp/rendered-gitops.yaml
+
+      - name: Check GitOps tag updater
+        run: |
+          cp deploy/helm/values-gitops.yaml /tmp/values-gitops.yaml
+          python3 scripts/update-gitops-tag.py test-tag --file /tmp/values-gitops.yaml
+          grep -q 'tag: test-tag' /tmp/values-gitops.yaml
+
+      - name: Validate ArgoCD Application manifest
+        run: |
+          python3 - <<'PY'
+          import yaml
+
+          with open("deploy/gitops/argocd/url-shortener-application.yaml", encoding="utf-8") as fh:
+              app = yaml.safe_load(fh)
+
+          assert app["kind"] == "Application"
+          assert app["spec"]["source"]["path"] == "deploy/helm"
+          assert "values-gitops.yaml" in app["spec"]["source"]["helm"]["valueFiles"]
+          print("ArgoCD Application manifest: ok")
+          PY

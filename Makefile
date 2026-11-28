@@ -6,7 +6,12 @@ RELEASE ?= url-shortener
 IMAGE ?= url-service
 TAG ?= local
 
-.PHONY: help up down logs ps test build kind-up kind-down deploy undeploy port-forward monitoring smoke clean
+ARGOCD_VERSION ?= v3.6.3
+ARGOCD_NAMESPACE ?= argocd
+APPLICATION ?= url-shortener
+
+.PHONY: help up down logs ps test build kind-up kind-down deploy undeploy port-forward monitoring smoke clean \
+	gitops-install gitops-apply gitops-status gitops-password argocd-port-forward gitops-bootstrap gitops-tag
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -69,3 +74,28 @@ smoke: ## Run a quick smoke test against localhost:5000
 
 clean: ## Stop the stack and remove its volumes
 	docker compose down -v
+
+gitops-install: ## Install ArgoCD into the kind cluster
+	kubectl create namespace $(ARGOCD_NAMESPACE) --dry-run=client -o yaml | kubectl apply -f -
+	kubectl apply -n $(ARGOCD_NAMESPACE) --server-side --force-conflicts -f \
+		https://raw.githubusercontent.com/argoproj/argo-cd/$(ARGOCD_VERSION)/manifests/install.yaml
+	kubectl -n $(ARGOCD_NAMESPACE) rollout status deployment/argocd-server --timeout=300s
+	kubectl -n $(ARGOCD_NAMESPACE) rollout status deployment/argocd-repo-server --timeout=300s
+
+gitops-apply: ## Register the ArgoCD Application for this repository
+	kubectl apply -f deploy/gitops/argocd/url-shortener-application.yaml
+
+gitops-status: ## Show the ArgoCD Application status
+	kubectl -n $(ARGOCD_NAMESPACE) get application $(APPLICATION) -o wide
+
+gitops-password: ## Print the initial ArgoCD admin password
+	@kubectl -n $(ARGOCD_NAMESPACE) get secret argocd-initial-admin-secret \
+		-o jsonpath='{.data.password}' | base64 -d; echo
+
+argocd-port-forward: ## Forward the ArgoCD UI to https://localhost:8080
+	kubectl -n $(ARGOCD_NAMESPACE) port-forward svc/argocd-server 8080:443
+
+gitops-bootstrap: gitops-install gitops-apply ## Install ArgoCD and register the Application
+
+gitops-tag: ## Update the GitOps image tag: make gitops-tag TAG=<tag>
+	python3 scripts/update-gitops-tag.py $(TAG)

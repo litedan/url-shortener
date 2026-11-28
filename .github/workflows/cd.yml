@@ -4,23 +4,35 @@ on:
   push:
     branches:
       - main
+    # The GitOps commit only changes the image tag and is reconciled by
+    # ArgoCD, so it must not trigger another deployment.
+    paths-ignore:
+      - deploy/helm/values-gitops.yaml
 
 concurrency:
   group: deploy-main
   cancel-in-progress: false
+
+permissions:
+  contents: write
 
 jobs:
   deploy:
     runs-on: self-hosted
 
     env:
+      IMAGE: url-service
       IMAGE_TAG: ${{ github.sha }}
-      RELEASE: url-shortener
+      CLUSTER: devops-lab
       NAMESPACE: url-shortener
+      APPLICATION: url-shortener
+      ARGOCD_NAMESPACE: argocd
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Check tools
         run: |
@@ -32,31 +44,73 @@ jobs:
       - name: Build Docker image
         run: |
           docker build \
-            -t url-service:${IMAGE_TAG} \
+            -t ${IMAGE}:${IMAGE_TAG} \
             -f services/url-service/Dockerfile \
             .
 
       - name: Load image into kind
         run: |
-          kind load docker-image url-service:${IMAGE_TAG} \
-            --name devops-lab
+          kind load docker-image ${IMAGE}:${IMAGE_TAG} \
+            --name ${CLUSTER}
 
-      - name: Helm upgrade
+      - name: Update GitOps image tag
         run: |
-          helm upgrade --install ${RELEASE} ./deploy/helm \
-            -n ${NAMESPACE} \
-            --create-namespace \
-            --set urlService.image.tag=${IMAGE_TAG} \
-            --atomic \
-            --wait \
-            --timeout 5m
+          python3 scripts/update-gitops-tag.py ${IMAGE_TAG}
+
+      - name: Commit and push GitOps change
+        id: gitops
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git diff --quiet -- deploy/helm/values-gitops.yaml; then
+            echo "Image tag is already ${IMAGE_TAG}; nothing to commit"
+          else
+            git add deploy/helm/values-gitops.yaml
+            git commit -m "deploy: ${IMAGE} ${IMAGE_TAG} [skip ci]"
+            git push origin HEAD:main
+          fi
+
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for ArgoCD sync
+        env:
+          REVISION: ${{ steps.gitops.outputs.revision }}
+        run: |
+          # Ask ArgoCD to poll git now instead of waiting for the 3 minute
+          # reconciliation interval.
+          kubectl -n ${ARGOCD_NAMESPACE} annotate application ${APPLICATION} \
+            argocd.argoproj.io/refresh=normal --overwrite > /dev/null
+
+          for attempt in $(seq 1 60); do
+            SYNC=$(kubectl -n ${ARGOCD_NAMESPACE} get application ${APPLICATION} \
+              -o jsonpath='{.status.sync.revision}' 2>/dev/null || true)
+            HEALTH=$(kubectl -n ${ARGOCD_NAMESPACE} get application ${APPLICATION} \
+              -o jsonpath='{.status.health.status}' 2>/dev/null || true)
+            PHASE=$(kubectl -n ${ARGOCD_NAMESPACE} get application ${APPLICATION} \
+              -o jsonpath='{.status.operationState.phase}' 2>/dev/null || true)
+
+            echo "attempt ${attempt}: revision=${SYNC} health=${HEALTH} phase=${PHASE}"
+
+            if [ "${SYNC}" = "${REVISION}" ] \
+              && [ "${HEALTH}" = "Healthy" ] \
+              && [ "${PHASE}" = "Succeeded" ]; then
+              exit 0
+            fi
+
+            sleep 10
+          done
+
+          echo "ArgoCD did not reconcile revision ${REVISION} in time"
+          kubectl -n ${ARGOCD_NAMESPACE} get application ${APPLICATION} -o yaml | tail -n 80
+          exit 1
 
       - name: Wait for deployment
         run: |
           kubectl rollout status \
-            deployment/${RELEASE}-url-service \
+            deployment/${APPLICATION}-url-service \
             -n ${NAMESPACE} \
-            --timeout=120s
+            --timeout=180s
 
       - name: Check pods
         run: |
@@ -64,15 +118,22 @@ jobs:
 
       - name: Check deployed image
         run: |
-          kubectl get deployment ${RELEASE}-url-service \
+          DEPLOYED=$(kubectl get deployment ${APPLICATION}-url-service \
             -n ${NAMESPACE} \
-            -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+            -o jsonpath='{.spec.template.spec.containers[0].image}')
+
+          echo "${DEPLOYED}"
+
+          if [ "${DEPLOYED}" != "${IMAGE}:${IMAGE_TAG}" ]; then
+            echo "expected ${IMAGE}:${IMAGE_TAG}, got ${DEPLOYED}"
+            exit 1
+          fi
 
       - name: Smoke test
         run: |
           kubectl port-forward \
             -n ${NAMESPACE} \
-            svc/${RELEASE}-url-service \
+            svc/${APPLICATION}-url-service \
             5001:5000 > /tmp/url-shortener-port-forward.log 2>&1 &
 
           PF_PID=$!

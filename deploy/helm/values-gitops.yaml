@@ -1,0 +1,11 @@
+# GitOps overlay for ArgoCD.
+#
+# This file is the single source of truth for the deployed image tag.
+# The CD workflow builds an image, loads it into kind, and updates the tag
+# below. ArgoCD then reconciles the cluster from git.
+#
+# Keep this file limited to the image tag: `scripts/update-gitops-tag.py`
+# rewrites the first `tag:` line it finds.
+urlService:
+  image:
+    tag: 80a26142bea6f958f822c11790f0cab671617b65

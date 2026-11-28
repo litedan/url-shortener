@@ -24,7 +24,9 @@ flowchart LR
     App2 --> PG
     Prom[Prometheus] -->|scrape /metrics| Svc
     GH[GitHub Actions] -->|CI: tests, build, lint| Img[Docker image]
-    GH -->|CD: kind load + helm upgrade| K8s[kind cluster devops-lab]
+    GH -->|CD: kind load + tag commit| Git[(git main)]
+    Git -->|sync Helm chart| Argo[ArgoCD]
+    Argo -->|apply| K8s[kind cluster devops-lab]
 ```
 
 Схема БД создаётся самим приложением при первом запросе к `/shorten` или `/<code>` (идемпотентный `CREATE TABLE IF NOT EXISTS` под advisory lock). Это убирает рассинхронизацию между Compose, CI и Helm. Для реального проекта следующим шагом стоит добавить миграции (Alembic).
@@ -40,8 +42,14 @@ flowchart LR
 │   ├── helm/                 # Helm-чарт приложения и PostgreSQL
 │   │   ├── templates/
 │   │   ├── Chart.yaml
-│   │   └── values.yaml
+│   │   ├── values.yaml
+│   │   └── values-gitops.yaml # тег образа, которым управляет CD/ArgoCD
+│   ├── gitops/
+│   │   ├── argocd/url-shortener-application.yaml
+│   │   └── README.md         # как устроен GitOps и как его поднять
 │   └── kind/kind-config.yaml # конфиг локального кластера
+├── scripts/
+│   └── update-gitops-tag.py  # обновляет тег в values-gitops.yaml
 ├── services/url-service/
 │   ├── app.py                # Flask-приложение
 │   ├── gunicorn.conf.py      # настройки gunicorn + multiprocess-метрик
@@ -204,26 +212,67 @@ helm upgrade --install url-shortener ./deploy/helm \
 
 - тесты с PostgreSQL-сервисом;
 - сборка Docker-образа;
-- `helm lint` и `helm template`.
+- `helm lint` и `helm template`;
+- рендер чарта с `values-gitops.yaml`, проверка скрипта обновления тега и
+  манифеста ArgoCD `Application`.
 
 ### CD (`.github/workflows/cd.yml`)
 
-Запускается на push в `main` и использует **self-hosted runner**.
+Запускается на push в `main` (кроме коммитов, меняющих только
+`deploy/helm/values-gitops.yaml`) и использует **self-hosted runner**.
 
 Требования к runner:
 
 - установлены `docker`, `kind`, `kubectl`, `helm`, `python3`, `curl`;
-- существует kind-кластер `devops-lab` (создаётся через `make kind-up`).
+- существует kind-кластер `devops-lab` (создаётся через `make kind-up`);
+- установлен ArgoCD (`make gitops-install`) и зарегистрирован Application
+  (`make gitops-apply`).
 
 Шаги:
 
 1. сборка образа с тегом `github.sha`;
 2. загрузка образа в kind;
-3. `helm upgrade --install --atomic --wait`;
-4. `kubectl rollout status`;
-5. smoke-тест: `/livez`, `/readyz`, создание короткой ссылки и проверка 302.
+3. обновление тега в `deploy/helm/values-gitops.yaml`;
+4. коммит и push с `[skip ci]`;
+5. ожидание, пока ArgoCD синхронизирует новый ревизию;
+6. `kubectl rollout status` и проверка фактического тега образа;
+7. smoke-тест: `/livez`, `/readyz`, создание короткой ссылки и проверка 302.
 
-При неудаче `--atomic` автоматически откатывает релиз (или удаляет его при первой установке).
+Кластер напрямую из CI не обновляется: CI только фиксирует желаемое
+состояние в git, а применяет его ArgoCD.
+
+## GitOps (ArgoCD)
+
+ArgoCD читает Helm-чарт `deploy/helm` из ветки `main` и синхронизирует
+namespace `url-shortener`. Тег образа хранится в
+`deploy/helm/values-gitops.yaml` — это единственное место, которое меняет CD.
+
+```bash
+make gitops-bootstrap      # установить ArgoCD и зарегистрировать Application
+make gitops-status         # статус синхронизации
+make argocd-port-forward   # UI на https://localhost:8080
+make gitops-password       # начальный пароль admin
+```
+
+Ожидаемый статус:
+
+```text
+NAME            SYNC STATUS   HEALTH STATUS
+url-shortener   Synced        Healthy
+```
+
+Ручное обновление тега:
+
+```bash
+make gitops-tag TAG=<tag>
+git commit -am "deploy: url-service <tag>" && git push
+```
+
+PVC PostgreSQL помечен `helm.sh/resource-policy: keep` и
+`argocd.argoproj.io/sync-options: Prune=false`, поэтому данные не удаляются
+при `helm uninstall` или prune в ArgoCD.
+
+Подробности, включая миграцию с Helm на ArgoCD: `deploy/gitops/README.md`.
 
 ## Конфигурация
 
@@ -300,6 +349,7 @@ PVC имеет `ReadWriteOnce`, поэтому в Deployment стоит `strateg
 - [x] Единая схема БД (создаётся приложением)
 - [x] Валидация URL и retry на коллизии кодов
 - [x] Makefile, kind-конфиг и README
+- [x] GitOps: ArgoCD синхронизирует Helm-чарт из git
 - [ ] Публикация образа в GHCR и `imagePullSecrets`
 - [ ] Линтер (ruff) и coverage в CI
 - [ ] Разделить prod/dev зависимости
@@ -311,5 +361,4 @@ PVC имеет `ReadWriteOnce`, поэтому в Deployment стоит `strateg
 - [ ] Секреты через Sealed Secrets / SOPS / External Secrets
 - [ ] Бэкапы PostgreSQL (CronJob + `pg_dump`)
 - [ ] Миграции БД (Alembic)
-- [ ] GitOps (ArgoCD / Flux)
 - [ ] Terraform для инфраструктуры
