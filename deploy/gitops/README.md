@@ -77,22 +77,34 @@ make gitops-password
 
 ## Миграция с Helm на ArgoCD
 
-Если релиз уже управляется Helm, сначала нужно передать ресурсы ArgoCD,
-не потеряв данные PostgreSQL:
+Если релиз уже управляется Helm, порядок важен. Helm проверяет аннотации
+в **сохранённом манифесте релиза**, а не в live-объекте. Поэтому
+`kubectl annotate` на PVC недостаточно: при `helm uninstall` Helm всё равно
+удалит PVC, а local-path provisioner вместе с ним удалит каталог с данными.
 
 ```bash
-# 1. Защитить PVC от удаления
-kubectl -n url-shortener annotate pvc url-shortener-postgres-pvc \
-  helm.sh/resource-policy=keep \
-  argocd.argoproj.io/sync-options=Prune=false \
-  --overwrite
+# 1. Обновить релиз чартом, в котором PVC уже помечен keep.
+#    Так аннотация попадёт в сохранённый манифест релиза.
+helm upgrade url-shortener ./deploy/helm \
+  -n url-shortener \
+  --reuse-values \
+  --wait
 
-# 2. Удалить Helm-релиз (PVC останется)
+# 2. Убедиться, что аннотация есть и в манифесте релиза, и в live-объекте
+helm get manifest url-shortener -n url-shortener | grep -B2 -A2 'helm.sh/resource-policy'
+kubectl -n url-shortener get pvc url-shortener-postgres-pvc \
+  -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}{"\n"}'
+
+# 3. Удалить Helm-релиз: PVC останется
 helm uninstall url-shortener -n url-shortener
 
-# 3. Отдать namespace ArgoCD
+# 4. Отдать namespace ArgoCD
 make gitops-apply
 ```
+
+> Проверено на практике: если пропустить шаг 1 и просто добавить аннотацию
+> через `kubectl annotate`, `helm uninstall` удалит PVC, а local-path удалит
+> и каталог с данными. Восстановить их нельзя.
 
 PVC имеет `helm.sh/resource-policy: keep` и
 `argocd.argoproj.io/sync-options: Prune=false` прямо в шаблоне, поэтому
