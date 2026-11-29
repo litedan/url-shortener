@@ -149,6 +149,15 @@ jobs:
       - name: Terraform fmt
         run: terraform fmt -check -recursive infra/terraform
 
+      # Build a portable lock file with checksums for all developer platforms.
+      - name: Generate provider lock file
+        run: |
+          terraform -chdir=infra/terraform providers lock \
+            -platform=linux_amd64 \
+            -platform=darwin_amd64 \
+            -platform=darwin_arm64 \
+            -platform=windows_amd64
+
       - name: Terraform init
         run: terraform -chdir=infra/terraform init -backend=false -input=false
 
@@ -164,4 +173,5 @@ jobs:
           name: terraform-lock
           path: infra/terraform/.terraform.lock.hcl
           if-no-files-found: error
+          include-hidden-files: true
           retention-days: 7
