@@ -154,3 +154,14 @@ jobs:
 
       - name: Terraform validate
         run: terraform -chdir=infra/terraform validate
+
+      # The lock file pins provider versions and checksums. It is committed to
+      # the repository; this artifact makes it easy to fetch on machines where
+      # the Terraform registry is not reachable.
+      - name: Upload lock file
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-lock
+          path: infra/terraform/.terraform.lock.hcl
+          if-no-files-found: error
+          retention-days: 7
