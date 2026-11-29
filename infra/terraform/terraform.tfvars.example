@@ -1,0 +1,17 @@
+# Copy to terraform.tfvars and adjust.
+#
+# The defaults are safe for the existing lab cluster: Terraform only ensures
+# the ArgoCD Application exists and does not touch the cluster or ArgoCD
+# installation.
+#
+# On a clean machine, enable the layers you want Terraform to own:
+#
+#   manage_kind_cluster = true
+#   manage_argocd       = true
+#   manage_monitoring   = true
+
+cluster_name              = "devops-lab"
+manage_kind_cluster       = false
+manage_argocd             = false
+manage_monitoring         = false
+manage_argocd_application = true

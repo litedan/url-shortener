@@ -50,6 +50,12 @@ flowchart LR
 │   └── kind/kind-config.yaml # конфиг локального кластера
 ├── scripts/
 │   └── update-gitops-tag.py  # обновляет тег в values-gitops.yaml
+├── infra/terraform/          # Terraform: kind, ArgoCD, bootstrap GitOps
+│   ├── kind.tf
+│   ├── argocd.tf
+│   ├── monitoring.tf
+│   ├── application.tf
+│   └── README.md
 ├── services/url-service/
 │   ├── app.py                # Flask-приложение
 │   ├── gunicorn.conf.py      # настройки gunicorn + multiprocess-метрик
@@ -274,6 +280,42 @@ PVC PostgreSQL помечен `helm.sh/resource-policy: keep` и
 
 Подробности, включая миграцию с Helm на ArgoCD: `deploy/gitops/README.md`.
 
+## Terraform (инфраструктура и bootstrap)
+
+Terraform отвечает за слой **до** GitOps: kind-кластер, namespace и установку
+ArgoCD, опционально `kube-prometheus-stack`, и регистрацию ArgoCD
+`Application`. Ресурсы приложения Terraform не применяет — ими управляет
+ArgoCD, иначе появляются два источника истины.
+
+```bash
+make tf-init       # terraform init
+make tf-plan       # план
+make tf-apply      # применить
+make tf-fmt        # форматирование
+make tf-validate   # init + validate
+```
+
+Текущий кластер уже существует, а kind-провайдер не умеет import, поэтому по
+умолчанию Terraform управляет только `Application`:
+
+| Переменная | По умолчанию | Что делает |
+|------------|--------------|------------|
+| `manage_kind_cluster` | `false` | создаёт kind-кластер |
+| `manage_argocd` | `false` | ставит ArgoCD Helm-чартом |
+| `manage_monitoring` | `false` | ставит `kube-prometheus-stack` |
+| `manage_argocd_application` | `true` | применяет `Application` из `deploy/gitops` |
+
+Для чистой машины:
+
+```bash
+cd infra/terraform
+cp terraform.tfvars.example terraform.tfvars
+# manage_kind_cluster = true, manage_argocd = true, manage_monitoring = true
+terraform init && terraform apply
+```
+
+Подробности: `infra/terraform/README.md`.
+
 ## Конфигурация
 
 ### Переменные приложения
@@ -350,6 +392,7 @@ PVC имеет `ReadWriteOnce`, поэтому в Deployment стоит `strateg
 - [x] Валидация URL и retry на коллизии кодов
 - [x] Makefile, kind-конфиг и README
 - [x] GitOps: ArgoCD синхронизирует Helm-чарт из git
+- [x] Terraform: kind, ArgoCD и bootstrap GitOps
 - [ ] Публикация образа в GHCR и `imagePullSecrets`
 - [ ] Линтер (ruff) и coverage в CI
 - [ ] Разделить prod/dev зависимости
@@ -361,4 +404,4 @@ PVC имеет `ReadWriteOnce`, поэтому в Deployment стоит `strateg
 - [ ] Секреты через Sealed Secrets / SOPS / External Secrets
 - [ ] Бэкапы PostgreSQL (CronJob + `pg_dump`)
 - [ ] Миграции БД (Alembic)
-- [ ] Terraform для инфраструктуры
+- [ ] Remote state для Terraform и отдельные окружения

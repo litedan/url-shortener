@@ -133,3 +133,24 @@ jobs:
           assert "values-gitops.yaml" in app["spec"]["source"]["helm"]["valueFiles"]
           print("ArgoCD Application manifest: ok")
           PY
+
+  terraform:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive infra/terraform
+
+      - name: Terraform init
+        run: terraform -chdir=infra/terraform init -backend=false -input=false
+
+      - name: Terraform validate
+        run: terraform -chdir=infra/terraform validate

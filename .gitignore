@@ -5,3 +5,18 @@ __pycache__/
 .env
 .pytest_cache/
 .coverage
+
+# Terraform
+.terraform/
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+terraform.tfvars
+*.auto.tfvars
+override.tf
+override.tf.json
+.terraformrc
+terraform.rc

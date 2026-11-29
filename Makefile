@@ -9,9 +9,11 @@ TAG ?= local
 ARGOCD_VERSION ?= v3.6.3
 ARGOCD_NAMESPACE ?= argocd
 APPLICATION ?= url-shortener
+TF_DIR ?= infra/terraform
 
 .PHONY: help up down logs ps test build kind-up kind-down deploy undeploy port-forward monitoring smoke clean \
-	gitops-install gitops-apply gitops-status gitops-password argocd-port-forward gitops-bootstrap gitops-tag
+	gitops-install gitops-apply gitops-status gitops-password argocd-port-forward gitops-bootstrap gitops-tag \
+	tf-init tf-fmt tf-validate tf-plan tf-apply tf-destroy
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -99,3 +101,21 @@ gitops-bootstrap: gitops-install gitops-apply ## Install ArgoCD and register the
 
 gitops-tag: ## Update the GitOps image tag: make gitops-tag TAG=<tag>
 	python3 scripts/update-gitops-tag.py $(TAG)
+
+tf-init: ## Initialise the Terraform working directory
+	terraform -chdir=$(TF_DIR) init
+
+tf-fmt: ## Format Terraform files
+	terraform fmt -recursive $(TF_DIR)
+
+tf-validate: tf-init ## Validate the Terraform configuration
+	terraform -chdir=$(TF_DIR) validate
+
+tf-plan: tf-init ## Show the Terraform plan
+	terraform -chdir=$(TF_DIR) plan
+
+tf-apply: tf-init ## Apply the Terraform configuration
+	terraform -chdir=$(TF_DIR) apply
+
+tf-destroy: ## Destroy the resources tracked by Terraform
+	terraform -chdir=$(TF_DIR) destroy
